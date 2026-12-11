@@ -1,0 +1,22 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.core.db import close_pool, create_pool, service_connection
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await create_pool()
+    yield
+    await close_pool()
+
+
+app = FastAPI(title="PMS Backend", lifespan=lifespan)
+
+
+@app.get("/v1/health")
+async def health():
+    async with service_connection() as conn:
+        await conn.fetchval("SELECT 1")
+    return {"status": "ok"}
