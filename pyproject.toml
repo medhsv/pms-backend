@@ -11,6 +11,8 @@ dependencies = [
     "email-validator",
     "pyjwt",
     "google-auth",
+    "requests",
+    "httpx",
     "fastapi-mail",
     "psycopg2-binary",
 ]

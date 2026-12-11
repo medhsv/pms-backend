@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.core.db import close_pool, create_pool, service_connection
+from app.modules.auth.router import router as auth_router
 
 
 @asynccontextmanager
@@ -13,6 +14,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="PMS Backend", lifespan=lifespan)
+
+app.include_router(auth_router)
 
 
 @app.get("/v1/health")
