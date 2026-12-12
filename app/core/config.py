@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = "noreply@example.com"
+    frontend_origins: list[str] = ["http://localhost:3000"]
 
     class Config:
         env_file = ".env"

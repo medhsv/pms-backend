@@ -62,6 +62,13 @@ async def auth_email_verify_otp(body: EmailVerifyOtpRequest, request: Request, r
     return _auth_response(user_row, access_token, refresh_token)
 
 
+@router.post("/v1/auth/logout")
+async def auth_logout(response: Response):
+    response.delete_cookie("access_token")
+    response.delete_cookie("refresh_token")
+    return {"detail": "Logged out"}
+
+
 @router.get("/v1/users/me", response_model=UserOut)
 async def get_me(current_user: CurrentUser = Depends(get_current_user)):
     async with service_connection() as conn:
