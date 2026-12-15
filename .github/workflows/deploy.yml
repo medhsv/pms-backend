@@ -1,0 +1,88 @@
+name: Deploy backend
+
+# Independent of pms-frontend's workflow — a backend-only change never
+# triggers (or waits on) a frontend build, and vice versa (CLAUDE.md's
+# repo-split invariant).
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # keyless Workload Identity Federation — no long-lived GCP keys in GitHub
+  packages: write   # push to GHCR
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest   # GitHub-hosted runner (7GB RAM) — never build on the VM itself
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/pms-backend:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/pms-backend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    steps:
+      # Secrets injected into a .env file on the VM at deploy time (Phase 5
+      # resolved open question 4) — never baked into the image, never a
+      # second secrets manager.
+      - name: Write backend.env
+        run: |
+          cat > backend.env <<EOF
+          DATABASE_URL=${{ secrets.BACKEND_DATABASE_URL }}
+          WORKER_DATABASE_URL=${{ secrets.BACKEND_WORKER_DATABASE_URL }}
+          MIGRATION_DATABASE_URL=${{ secrets.BACKEND_MIGRATION_DATABASE_URL }}
+          JWT_SECRET=${{ secrets.JWT_SECRET }}
+          JWT_ALGORITHM=HS256
+          ACCESS_TOKEN_EXPIRE_MINUTES=30
+          REFRESH_TOKEN_EXPIRE_DAYS=30
+          GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+          OPENROUTER_API_KEY=${{ secrets.OPENROUTER_API_KEY }}
+          SMTP_HOST=${{ secrets.SMTP_HOST }}
+          SMTP_PORT=${{ secrets.SMTP_PORT }}
+          SMTP_USER=${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD=${{ secrets.SMTP_PASSWORD }}
+          SMTP_FROM=${{ secrets.SMTP_FROM }}
+          FRONTEND_ORIGINS=${{ secrets.FRONTEND_ORIGINS }}
+          NEWS_JOB_INTERVAL_HOURS=${{ vars.NEWS_JOB_INTERVAL_HOURS || '4' }}
+          NEWS_RETENTION_DAYS=${{ vars.NEWS_RETENTION_DAYS || '7' }}
+          EOF
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Copy backend.env to the VM over the IAP tunnel
+        run: |
+          gcloud compute scp backend.env "${{ secrets.GCP_VM_NAME }}:~/pms-deploy/backend.env" \
+            --zone "${{ secrets.GCP_VM_ZONE }}" --tunnel-through-iap
+
+      - name: Pull + restart only the backend service
+        run: |
+          gcloud compute ssh "${{ secrets.GCP_VM_NAME }}" \
+            --zone "${{ secrets.GCP_VM_ZONE }}" --tunnel-through-iap \
+            --command "cd ~/pms-deploy && BACKEND_IMAGE_TAG=${{ github.sha }} ./deploy-backend.sh"

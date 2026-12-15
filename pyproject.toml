@@ -15,6 +15,13 @@ dependencies = [
     "httpx",
     "fastapi-mail",
     "psycopg2-binary",
+    "casparser",
+    "pandas",
+    "openpyxl",
+    "python-multipart",
+    "yfinance",
+    "pyxirr",
+    "apscheduler",
 ]
 
 [build-system]

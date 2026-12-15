@@ -242,6 +242,29 @@ async def upsert_mf_asset(conn: asyncpg.Connection, scheme_code: str, scheme_nam
     )
 
 
+async def upsert_equity_asset(conn: asyncpg.Connection, ticker: str, name: str, isin: str | None, asset_type: str = "EQUITY") -> asyncpg.Record:
+    if asset_type not in ("EQUITY", "ETF"):
+        raise HTTPException(status_code=400, detail="asset_type must be EQUITY or ETF")
+    if isin:
+        row = await conn.fetchrow("SELECT * FROM assets WHERE isin = $1", isin)
+        if row is not None:
+            return row
+    row = await conn.fetchrow("SELECT * FROM assets WHERE ticker = $1 AND asset_type = $2", ticker, asset_type)
+    if row is not None:
+        return row
+    return await conn.fetchrow(
+        """
+        INSERT INTO assets (isin, ticker, name, asset_type)
+        VALUES ($1, $2, $3, $4)
+        RETURNING *
+        """,
+        isin,
+        ticker,
+        name,
+        asset_type,
+    )
+
+
 # ---- transactions (manual entry) ------------------------------------------
 
 
@@ -256,6 +279,55 @@ def compute_fingerprint(user_id: str, account_identifier: str | None, isin_or_fa
         str(round(total_amount, 2)),
     ])
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+async def insert_transaction_row(
+    conn: asyncpg.Connection,
+    user_id: str,
+    account_id: str,
+    asset_id: str,
+    txn_date: date,
+    txn_type: str,
+    source: str,
+    units: Decimal,
+    price: Decimal,
+    amount: Decimal,
+    fees: Decimal,
+    fingerprint: str,
+    is_approximate: bool = False,
+    sip_schedule_id: str | None = None,
+) -> tuple[asyncpg.Record, bool]:
+    """Canonical Normalizer insert point (Phase 2) — every ingestion adapter
+    (manual entry, eCAS, CSV, broker API, SIP) funnels through this one
+    dedup-via-fingerprint insert rather than duplicating the SQL."""
+    row = await conn.fetchrow(
+        """
+        INSERT INTO transactions (user_id, account_id, asset_id, txn_date, txn_type, source, units, price, amount, fees, fingerprint, is_approximate, sip_schedule_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        ON CONFLICT (user_id, fingerprint) DO NOTHING
+        RETURNING *
+        """,
+        user_id,
+        account_id,
+        asset_id,
+        txn_date,
+        txn_type,
+        source,
+        units,
+        price,
+        amount,
+        fees,
+        fingerprint,
+        is_approximate,
+        sip_schedule_id,
+    )
+    if row is not None:
+        return row, False
+
+    existing = await conn.fetchrow(
+        "SELECT * FROM transactions WHERE user_id = $1 AND fingerprint = $2", user_id, fingerprint
+    )
+    return existing, True
 
 
 async def create_manual_transaction(
@@ -280,35 +352,15 @@ async def create_manual_transaction(
 
     identifier = asset["isin"] or asset["amfi_code"] or asset_id
     fingerprint = compute_fingerprint(user_id, account["account_identifier"], identifier, txn_date, txn_type, units, amount)
-
-    row = await conn.fetchrow(
-        """
-        INSERT INTO transactions (user_id, account_id, asset_id, txn_date, txn_type, source, units, price, amount, fees, fingerprint)
-        VALUES ($1, $2, $3, $4, $5, 'MANUAL', $6, $7, $8, $9, $10)
-        ON CONFLICT (user_id, fingerprint) DO NOTHING
-        RETURNING *
-        """,
-        user_id,
-        account_id,
-        asset_id,
-        txn_date,
-        txn_type,
-        units,
-        price,
-        amount,
-        fees,
-        fingerprint,
-    )
-    if row is not None:
-        return row, False
-
-    existing = await conn.fetchrow(
-        "SELECT * FROM transactions WHERE user_id = $1 AND fingerprint = $2", user_id, fingerprint
-    )
-    return existing, True
+    return await insert_transaction_row(conn, user_id, account_id, asset_id, txn_date, txn_type, "MANUAL", units, price, amount, fees, fingerprint)
 
 
 async def list_transactions(conn: asyncpg.Connection, account_id: str | None) -> list[asyncpg.Record]:
+    query = """
+        SELECT t.*, a.name AS asset_name, a.asset_type AS asset_type, a.isin AS isin, a.amfi_code AS amfi_code
+        FROM transactions t
+        JOIN assets a ON a.id = t.asset_id
+    """
     if account_id:
-        return await conn.fetch("SELECT * FROM transactions WHERE account_id = $1 ORDER BY txn_date DESC", account_id)
-    return await conn.fetch("SELECT * FROM transactions ORDER BY txn_date DESC")
+        return await conn.fetch(query + " WHERE t.account_id = $1 ORDER BY t.txn_date DESC", account_id)
+    return await conn.fetch(query + " ORDER BY t.txn_date DESC")

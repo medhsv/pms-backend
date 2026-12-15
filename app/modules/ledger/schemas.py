@@ -86,7 +86,12 @@ class TransactionOut(BaseModel):
     price: Decimal
     amount: Decimal
     fees: Decimal
+    is_approximate: bool = False
     duplicate: bool = False
+    asset_name: str | None = None
+    asset_type: str | None = None
+    isin: str | None = None
+    amfi_code: str | None = None
 
 
 class AssetSearchResult(BaseModel):
@@ -97,6 +102,13 @@ class AssetSearchResult(BaseModel):
 class AssetUpsertRequest(BaseModel):
     scheme_code: str
     scheme_name: str
+
+
+class EquityUpsertRequest(BaseModel):
+    ticker: str
+    name: str
+    isin: str | None = None
+    asset_type: str = "EQUITY"
 
 
 class AssetOut(BaseModel):

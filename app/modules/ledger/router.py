@@ -12,6 +12,7 @@ from app.modules.ledger.schemas import (
     AssetOut,
     AssetSearchResult,
     AssetUpsertRequest,
+    EquityUpsertRequest,
     ShareCreate,
     ShareOut,
     SipScheduleCreate,
@@ -215,6 +216,16 @@ async def upsert_mf_asset(
     conn: asyncpg.Connection = Depends(get_tenant_conn),
 ):
     row = await service.upsert_mf_asset(conn, body.scheme_code, body.scheme_name)
+    return AssetOut(**_record_to_dict(row))
+
+
+@router.post("/v1/assets/equity-upsert", response_model=AssetOut)
+async def upsert_equity_asset(
+    body: EquityUpsertRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+    conn: asyncpg.Connection = Depends(get_tenant_conn),
+):
+    row = await service.upsert_equity_asset(conn, body.ticker, body.name, body.isin, body.asset_type)
     return AssetOut(**_record_to_dict(row))
 
 
