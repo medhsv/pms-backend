@@ -64,7 +64,7 @@ jobs:
           SMTP_USER=${{ secrets.SMTP_USER }}
           SMTP_PASSWORD=${{ secrets.SMTP_PASSWORD }}
           SMTP_FROM=${{ secrets.SMTP_FROM }}
-          FRONTEND_ORIGINS=${{ secrets.FRONTEND_ORIGINS }}
+          FRONTEND_ORIGINS=${{ vars.FRONTEND_ORIGINS }}
           NEWS_JOB_INTERVAL_HOURS=${{ vars.NEWS_JOB_INTERVAL_HOURS || '4' }}
           NEWS_RETENTION_DAYS=${{ vars.NEWS_RETENTION_DAYS || '7' }}
           EOF
